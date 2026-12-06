@@ -9,6 +9,8 @@ Orbit ships its own rclone and runs it as a background daemon (`rclone rcd`) on 
 - **Design:** see [SPEC.md](SPEC.md). Contributor rules are in [CLAUDE.md](CLAUDE.md).
 - **Changes:** see [CHANGELOG.md](CHANGELOG.md). Licence: [Apache-2.0](LICENSE).
 
+**User guide:** [docs/Orbit-User-Guide-v1.0.1.pdf](docs/Orbit-User-Guide-v1.0.1.pdf) — the full walkthrough in PDF form.
+
 ## Screenshots
 
 | Cloud storage | Backup & sync | Settings |
