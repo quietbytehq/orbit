@@ -1,10 +1,11 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { api, asAppError, onSignInUrl } from "$lib/api";
-  import type { AppError, ConnectionTest, ProviderDef, RemoteForm } from "$lib/api/types";
+  import { api, asAppError, onSignInQuestion, onSignInUrl } from "$lib/api";
+  import type { AppError, ConnectionTest, ProviderDef, RemoteForm, SignInQuestion } from "$lib/api/types";
   import { text } from "$lib/text/index.svelte";
   import { isValidRemoteName } from "$lib/util/remote";
+  import { canSendAnswer, initialAnswer, isCancelled } from "$lib/util/signin";
   import ErrorNote from "./ErrorNote.svelte";
   import FieldInput from "./FieldInput.svelte";
 
@@ -30,6 +31,9 @@
   let busy = $state(false);
   let error = $state<AppError | string | null>(null);
   let signInUrl = $state<string | null>(null);
+  let question = $state<SignInQuestion | null>(null);
+  let answer = $state("");
+  let answering = $state(false);
   let result = $state<ConnectionTest | null>(null);
   let savedName = $state<string | null>(null);
 
@@ -48,7 +52,16 @@
         // The URL is still shown on screen, so the user can copy it.
       });
     }).then((stop) => (unlisten = stop));
-    return () => unlisten?.();
+    let unlistenQuestion: (() => void) | undefined;
+    onSignInQuestion((next) => {
+      question = next;
+      answer = initialAnswer(next.field);
+      answering = false;
+    }).then((stop) => (unlistenQuestion = stop));
+    return () => {
+      unlisten?.();
+      unlistenQuestion?.();
+    };
   });
 
   function nextFromName() {
@@ -80,20 +93,38 @@
   }
 
   async function signIn() {
+    // One sign-in at a time: a second click must not open a second browser tab.
+    if (busy) return;
     busy = true;
     error = null;
     signInUrl = null;
+    question = null;
     try {
       await api.startBrowserSignIn({ providerId: provider.id, name: name.trim(), values: {} });
       savedName = name.trim();
       result = await api.testRemote(savedName);
       step = "result";
     } catch (err) {
-      error = asAppError(err);
+      const failure = asAppError(err);
+      error = isCancelled(failure) ? null : failure;
       step = "sign-in";
     } finally {
       busy = false;
       signInUrl = null;
+      question = null;
+    }
+  }
+
+  async function sendAnswer() {
+    if (!question || answering || !canSendAnswer(question.field, answer)) return;
+    answering = true;
+    try {
+      await api.answerSignInQuestion(answer);
+      question = null;
+    } catch (err) {
+      error = asAppError(err);
+    } finally {
+      answering = false;
     }
   }
 
@@ -105,6 +136,7 @@
     }
     busy = false;
     signInUrl = null;
+    question = null;
   }
 
   async function save() {
@@ -216,8 +248,24 @@
     {:else if step === "sign-in"}
       <div class="sign-in">
         <h2>{text.s.wizard.signInTitle(provider.title)}</h2>
-        {#if busy}
-          <p class="help">{text.s.wizard.signInWaiting}</p>
+        {#if busy && question}
+          <form onsubmit={(event) => { event.preventDefault(); void sendAnswer(); }}>
+            <h3>{text.s.wizard.questionTitle}</h3>
+            <p class="help">{text.s.wizard.questionIntro(provider.title)}</p>
+            {#if question.problem}
+              <ErrorNote error={{ kind: "rclone", message: question.problem, details: question.problemDetails }} role="status" />
+            {/if}
+            <FieldInput field={question.field} bind:value={answer} disabled={answering} />
+            <ErrorNote {error} />
+            <div class="actions">
+              <button type="button" class="button" onclick={cancelSignIn}>{text.s.common.cancel}</button>
+              <button type="submit" class="button primary" disabled={answering || !canSendAnswer(question.field, answer)}>
+                {text.s.common.continue}
+              </button>
+            </div>
+          </form>
+        {:else if busy}
+          <p class="help">{signInUrl ? text.s.wizard.signInWaiting : text.s.wizard.signInStarting}</p>
           {#if signInUrl}
             <p class="url">
               {text.s.wizard.signInLinkIntro} <a href={signInUrl} target="_blank" rel="noopener">{text.s.wizard.signInLink}</a>.
@@ -231,7 +279,7 @@
           <ErrorNote {error} />
           <div class="actions">
             <button type="button" class="button" onclick={() => (step = "name")}>{text.s.common.back}</button>
-            <button type="button" class="button primary" onclick={signIn}>{text.s.wizard.signInButton(provider.title)}</button>
+            <button type="button" class="button primary" onclick={signIn} disabled={busy}>{text.s.wizard.signInButton(provider.title)}</button>
           </div>
         {/if}
       </div>

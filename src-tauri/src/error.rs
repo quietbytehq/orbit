@@ -29,6 +29,8 @@ pub enum ErrorKind {
     Unsupported,
     /// Something went wrong inside Orbit.
     Internal,
+    /// The person stopped what they started. The UI shows no error for it.
+    Cancelled,
 }
 
 impl AppError {

@@ -107,6 +107,9 @@ export function buildStrings(platform: Platform) {
       signInLink: "open this link",
       signInHelp: (tagline: string) => `${tagline} Orbit opens your browser for the usual sign-in page; your password never goes through Orbit.`,
       signInButton: (service: string) => `Sign in with ${service}`,
+      signInStarting: "Opening your browser…",
+      questionTitle: "One more step",
+      questionIntro: (service: string) => `You are signed in to ${service}. Orbit needs one more answer to finish.`,
       signInOnlyInBrowser: (service: string) =>
         `${service} signs in through your browser. To use a different account, remove this storage and add it again.`,
       connected: (name: string) => `${name} is connected`,

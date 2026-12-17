@@ -7,7 +7,7 @@
 name: orbit-rclone
 title: Orbit for rclone
 base: core24
-version: "1.0.1"
+version: "1.0.2"
 summary: Cloud storage, backups and drives, powered by rclone
 description: |
   Orbit connects Google Drive, OneDrive, Dropbox, S3, SFTP and network shares, lets you browse

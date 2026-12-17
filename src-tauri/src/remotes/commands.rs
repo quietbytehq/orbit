@@ -10,6 +10,20 @@ use tauri::{AppHandle, Emitter, State};
 
 /// Emitted with the sign-in URL while a browser sign-in is waiting.
 pub const SIGN_IN_URL_EVENT: &str = "wizard://sign-in-url";
+/// Emitted with a `SignInQuestion` when the sign-in needs an answer from the person.
+pub const SIGN_IN_QUESTION_EVENT: &str = "wizard://sign-in-question";
+
+/// Sends sign-in progress to the wizard as events.
+struct WizardEvents<'a>(&'a AppHandle);
+
+impl oauth::SignInUi for WizardEvents<'_> {
+    fn show_url(&self, url: &str) {
+        let _ = self.0.emit(SIGN_IN_URL_EVENT, url);
+    }
+    fn ask(&self, question: &oauth::SignInQuestion) {
+        let _ = self.0.emit(SIGN_IN_QUESTION_EVENT, question);
+    }
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -100,14 +114,18 @@ pub async fn create_remote(
 }
 
 /// Runs rclone's browser sign-in for a Google Drive, OneDrive or Dropbox remote.
-/// Returns when sign-in completes. Emits `wizard://sign-in-url` with the URL to open.
+/// Returns when sign-in completes. Emits `wizard://sign-in-url` with the URL to open and
+/// `wizard://sign-in-question` when a follow-up question needs an answer
+/// (see `answer_sign_in_question`). Only one sign-in runs at a time.
 #[tauri::command]
 pub async fn start_browser_sign_in(
     request: NewRemote,
     app: AppHandle,
     supervisor: State<'_, Supervisor>,
     health: State<'_, HealthStore>,
+    sessions: State<'_, oauth::SignInSessions>,
 ) -> AppResult<RemoteSummary> {
+    let (_session, controls) = sessions.begin()?;
     let provider = providers::find(&request.provider_id)
         .ok_or_else(|| AppError::invalid(text::UNKNOWN_SERVICE))?;
     if provider.auth != AuthKind::Browser {
@@ -117,17 +135,39 @@ pub async fn start_browser_sign_in(
     let params = providers::build_parameters(provider, &request.values, None)?;
     let client = supervisor.client()?;
     ensure_name_free(&client, &name).await?;
-    oauth::create_with_browser(&client, &name, provider.rclone_type, &params, |url| {
-        let _ = app.emit(SIGN_IN_URL_EVENT, url);
-    })
+    oauth::run(
+        &client,
+        &WizardEvents(&app),
+        oauth::SignInRequest {
+            name: &name,
+            rclone_type: provider.rclone_type,
+            params: &params,
+            timeout: oauth::SIGN_IN_TIMEOUT,
+        },
+        controls,
+    )
     .await?;
     health.forget(&name);
     Ok(summary(provider, &name, &std::collections::BTreeMap::new()))
 }
 
+/// Passes the person's answer to the question the sign-in is waiting on.
 #[tauri::command]
-pub async fn cancel_browser_sign_in(supervisor: State<'_, Supervisor>) -> AppResult<()> {
-    oauth::cancel(&supervisor.client()?).await
+pub fn answer_sign_in_question(
+    answer: String,
+    sessions: State<'_, oauth::SignInSessions>,
+) -> AppResult<()> {
+    sessions.answer(answer)
+}
+
+#[tauri::command]
+pub async fn cancel_browser_sign_in(
+    supervisor: State<'_, Supervisor>,
+    sessions: State<'_, oauth::SignInSessions>,
+) -> AppResult<()> {
+    let running = sessions.cancel();
+    let stopped = oauth::cancel(&supervisor.client()?).await;
+    if running { Ok(()) } else { stopped }
 }
 
 #[tauri::command]

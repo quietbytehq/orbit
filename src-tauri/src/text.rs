@@ -54,6 +54,35 @@ pub const NAME_RULES: &str =
     "Names can use letters, numbers, dashes and underscores, up to 40 characters.";
 pub const SIGN_IN_FAILED: &str =
     "The sign-in did not finish. Try again, and make sure you complete the steps in the browser.";
+pub const SIGN_IN_CANCELLED: &str = "The sign-in was cancelled.";
+pub const SIGN_IN_TIMED_OUT: &str =
+    "The sign-in took too long, so Orbit stopped waiting. Try again when you are ready.";
+pub const SIGN_IN_ALREADY_RUNNING: &str =
+    "A sign-in is already open. Finish it in your browser, or cancel it first.";
+pub const SIGN_IN_NOT_WAITING: &str = "Orbit is not waiting for an answer right now.";
+pub const SIGN_IN_ANSWER_DID_NOT_WORK: &str =
+    "That choice did not work. Pick again, or try another option.";
+
+// Questions some services ask after the browser sign-in (OneDrive).
+pub const Q_TYPE_LABEL: &str = "What do you want to connect?";
+pub const Q_TYPE_HELP: &str = "Most people want their own OneDrive.";
+pub const Q_TYPE_ONEDRIVE: &str = "My OneDrive (personal, work or school account)";
+pub const Q_TYPE_SHAREPOINT_ROOT: &str = "My organization's main SharePoint site";
+pub const Q_TYPE_SHAREPOINT_URL: &str = "A SharePoint site, by name or web address";
+pub const Q_TYPE_SHAREPOINT_SEARCH: &str = "Search for a SharePoint site";
+pub const Q_DRIVE_LABEL: &str = "Which drive should Orbit use?";
+pub const Q_DRIVE_HELP: &str =
+    "Your account has more than one. Pick the one you want to see in Orbit.";
+pub const Q_SITE_LABEL: &str = "Which site?";
+pub const Q_SITE_HELP: &str = "Pick the SharePoint site to connect.";
+pub const Q_SITE_URL_LABEL: &str = "Site name or web address";
+pub const Q_SITE_URL_HELP: &str =
+    "For example mysite, or https://contoso.sharepoint.com/sites/mysite";
+pub const Q_SEARCH_LABEL: &str = "Search for a site";
+pub const Q_SEARCH_HELP: &str = "Type part of the site's name.";
+pub const Q_DRIVE_ID_LABEL: &str = "Drive ID";
+pub const Q_SITE_ID_LABEL: &str = "Site ID";
+pub const Q_SITE_PATH_LABEL: &str = "Site path";
 pub const CANNOT_EDIT_KIND: &str =
     "This storage was set up outside Orbit, so it cannot be edited here.";
 pub const TEST_OK: &str = "Connected.";
@@ -236,6 +265,23 @@ mod tests {
             SERVICE_USES_BROWSER,
             SERVICE_USES_CREDENTIALS,
             SIGN_IN_FAILED,
+            SIGN_IN_CANCELLED,
+            SIGN_IN_TIMED_OUT,
+            SIGN_IN_ALREADY_RUNNING,
+            SIGN_IN_NOT_WAITING,
+            SIGN_IN_ANSWER_DID_NOT_WORK,
+            Q_TYPE_LABEL,
+            Q_TYPE_HELP,
+            Q_TYPE_ONEDRIVE,
+            Q_TYPE_SHAREPOINT_ROOT,
+            Q_TYPE_SHAREPOINT_URL,
+            Q_TYPE_SHAREPOINT_SEARCH,
+            Q_DRIVE_LABEL,
+            Q_DRIVE_HELP,
+            Q_SITE_LABEL,
+            Q_SITE_HELP,
+            Q_SEARCH_LABEL,
+            Q_SEARCH_HELP,
             CANNOT_EDIT_KIND,
             TRANSFER_FAILED,
             JOB_NEEDS_CLOUD_SIDE,
