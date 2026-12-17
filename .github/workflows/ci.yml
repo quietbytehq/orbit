@@ -333,7 +333,7 @@ jobs:
         run: find dist -type f | sort
 
       - name: Create the release and attach the bundles
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: Orbit ${{ github.ref_name }}
           generate_release_notes: true
