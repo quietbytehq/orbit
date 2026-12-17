@@ -161,7 +161,7 @@ jobs:
       - name: List bundles
         run: find src-tauri/target/release/bundle -maxdepth 2 -type f \( -name '*.AppImage' -o -name '*.deb' \) -exec ls -la {} \;
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: orbit-linux-x86_64
           if-no-files-found: error
@@ -222,7 +222,7 @@ jobs:
       - name: Launch twice and quit (smoke test against the snap)
         run: sudo -E scripts/smoke-quit.sh /snap/bin/orbit-rclone
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: orbit-linux-snap
           if-no-files-found: error
@@ -262,7 +262,7 @@ jobs:
         shell: pwsh
         run: Get-ChildItem -Recurse src-tauri/target/release/bundle/msi -Filter *.msi | Format-Table Name, Length
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: orbit-windows-x86_64
           if-no-files-found: error
@@ -307,7 +307,7 @@ jobs:
           $out += '```'
           $out -join "`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: rust-tests-windows-log
