@@ -9,7 +9,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - OneDrive sign-in now finishes (issue #7). After the browser step OneDrive asks what to connect and
   which drive to use; Orbit now asks you in the wizard (or answers for you when there is only one
   choice) instead of waiting forever.
-- Clicking the sign-in button twice no longer opens two browser tabs. Only one sign-in runs at a time.
+- Signing in opened two browser tabs, mostly seen on Windows (issue #7): rclone opened the sign-in
+  page and Orbit opened it again. Orbit now tells rclone not to open it, and opens it once itself.
+- Clicking the sign-in button twice no longer starts two sign-ins. Only one sign-in runs at a time.
 - Cancelling a sign-in no longer shows a "sign-in did not finish" error, and leaves nothing behind.
 
 ### Changed

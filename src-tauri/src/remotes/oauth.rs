@@ -32,6 +32,8 @@ pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const URL_POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// Far more than any service asks. Stops a loop if rclone keeps asking the same thing.
 const MAX_STEPS: usize = 40;
+/// rclone's setup-only setting that stops it opening the browser itself.
+const NO_BROWSER_KEY: &str = "config_auth_no_browser";
 
 // ---------------------------------------------------------------------------------------------
 // What rclone sends
@@ -377,6 +379,11 @@ async fn steps<E: SignInEngine, U: SignInUi>(
     let asks = asks_questions(request.rclone_type);
     let mut next: Option<(String, String)> = None;
     let mut announced = false;
+    // Orbit opens the sign-in page itself (and shows the link). Without this rclone opens it too,
+    // which gives two browser tabs on Windows (issue #7). rclone reads it during setup only and
+    // does not save it in the config file (checked on 1.75.1).
+    let mut parameters = request.params.clone();
+    parameters.insert(NO_BROWSER_KEY.to_owned(), "true".to_owned());
 
     for _ in 0..MAX_STEPS {
         let mut opt = json!({ "obscure": true, "nonInteractive": true });
@@ -388,7 +395,7 @@ async fn steps<E: SignInEngine, U: SignInUi>(
         let body = json!({
             "name": request.name,
             "type": request.rclone_type,
-            "parameters": request.params,
+            "parameters": parameters,
             "opt": opt,
         });
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -875,6 +882,12 @@ mod tests {
         assert_eq!(opt(&bodies[2])["result"], "true", "use the browser");
         assert_eq!(opt(&bodies[3])["result"], "false", "rclone's default");
         assert_eq!(bodies[0]["parameters"]["scope"], "drive");
+        for body in &bodies {
+            assert_eq!(
+                body["parameters"][NO_BROWSER_KEY], "true",
+                "rclone must not open a second browser tab"
+            );
+        }
         assert!(ui.questions.lock().unwrap().is_empty());
     }
 
