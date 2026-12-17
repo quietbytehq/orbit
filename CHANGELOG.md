@@ -3,6 +3,21 @@
 All notable changes to Orbit for rclone. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.2] - 2026-12-17
+
+### Fixed
+- OneDrive sign-in now finishes (issue #7). After the browser step OneDrive asks what to connect and
+  which drive to use; Orbit now asks you in the wizard (or answers for you when there is only one
+  choice) instead of waiting forever.
+- Signing in opened two browser tabs, mostly seen on Windows (issue #7): rclone opened the sign-in
+  page and Orbit opened it again. Orbit now tells rclone not to open it, and opens it once itself.
+- Clicking the sign-in button twice no longer starts two sign-ins. Only one sign-in runs at a time.
+- Cancelling a sign-in no longer shows a "sign-in did not finish" error, and leaves nothing behind.
+
+### Changed
+- Browser sign-in uses rclone's step-by-step (non-interactive) setup for Google Drive, OneDrive and
+  Dropbox. Google Drive and Dropbox sign in as before.
+
 ## [1.0.1] - 2026-10-27
 
 ### Changed
@@ -103,6 +118,8 @@ Initial release.
 - Settings: theme, concurrent transfers, custom rclone path, log level, splash on or off.
 - Packaging as AppImage and .deb on Linux and .msi on Windows.
 
+[1.0.2]: https://github.com/quietbytehq/orbit/releases/tag/v1.0.2
+[1.0.1]: https://github.com/quietbytehq/orbit/releases/tag/v1.0.1
 [1.0.0]: https://github.com/quietbytehq/orbit/releases/tag/v1.0.0
 [0.2.1]: https://github.com/quietbytehq/orbit/releases/tag/v0.2.1
 [0.2.0]: https://github.com/quietbytehq/orbit/releases/tag/v0.2.0

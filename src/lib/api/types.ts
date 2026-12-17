@@ -12,7 +12,14 @@ export type RcdState =
 export type OverallStatus = "synced" | "syncing" | "disconnected";
 
 /** Mirrors `error::ErrorKind`. */
-export type ErrorKind = "notRunning" | "rclone" | "invalidInput" | "io" | "unsupported" | "internal";
+export type ErrorKind =
+  | "notRunning"
+  | "rclone"
+  | "invalidInput"
+  | "io"
+  | "unsupported"
+  | "internal"
+  | "cancelled";
 
 /**
  * Error shape returned by every command. Mirrors `error::AppError`. `message` is plain language;
@@ -52,6 +59,17 @@ export interface FieldDef {
   kind: FieldKind;
   required: boolean;
   default: string | null;
+}
+
+/**
+ * Mirrors `oauth::SignInQuestion`: a question asked during a browser sign-in (for example which
+ * OneDrive to connect). `field` has the same shape as a provider field, with text or choice kinds.
+ */
+export interface SignInQuestion {
+  field: FieldDef;
+  /** Plain-language note when the last answer did not work. */
+  problem?: string;
+  problemDetails?: string;
 }
 
 /** Mirrors `providers::ProviderDef`. */

@@ -174,6 +174,7 @@ pub fn run() {
                 splash_plan != settings::SplashPlan::Off,
             ))));
             app.manage(HealthStore::default());
+            app.manage(remotes::oauth::SignInSessions::default());
             app.manage(TrayHandle::empty());
             let handle = app.handle().clone();
             let supervisor = Supervisor::start(spec, move |state| on_rcd_change(&handle, state));
@@ -233,6 +234,7 @@ pub fn run() {
             remotes::commands::get_remote_form,
             remotes::commands::create_remote,
             remotes::commands::start_browser_sign_in,
+            remotes::commands::answer_sign_in_question,
             remotes::commands::cancel_browser_sign_in,
             remotes::commands::update_remote,
             remotes::commands::rename_remote,

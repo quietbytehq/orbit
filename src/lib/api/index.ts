@@ -16,6 +16,7 @@ import type {
   RcdState,
   RemoteForm,
   RemoteSummary,
+  SignInQuestion,
   SavedMount,
   Settings,
   SplashPlan,
@@ -27,6 +28,7 @@ export type * from "./types";
 
 export const RCD_STATE_EVENT = "rcd://state";
 export const SIGN_IN_URL_EVENT = "wizard://sign-in-url";
+export const SIGN_IN_QUESTION_EVENT = "wizard://sign-in-question";
 export const TRANSFERS_EVENT = "transfers://update";
 export const JOBS_EVENT = "jobs://update";
 
@@ -45,6 +47,7 @@ export const api = {
   getRemoteForm: (name: string) => invoke<RemoteForm>("get_remote_form", { name }),
   createRemote: (request: NewRemote) => invoke<RemoteSummary>("create_remote", { request }),
   startBrowserSignIn: (request: NewRemote) => invoke<RemoteSummary>("start_browser_sign_in", { request }),
+  answerSignInQuestion: (answer: string) => invoke<void>("answer_sign_in_question", { answer }),
   cancelBrowserSignIn: () => invoke<void>("cancel_browser_sign_in"),
   updateRemote: (name: string, values: Record<string, string>) =>
     invoke<void>("update_remote", { name, update: { values } }),
@@ -98,6 +101,10 @@ export function onJobs(handler: (jobs: JobView[]) => void): Promise<UnlistenFn> 
 
 export function onSignInUrl(handler: (url: string) => void): Promise<UnlistenFn> {
   return listen<string>(SIGN_IN_URL_EVENT, (event) => handler(event.payload));
+}
+
+export function onSignInQuestion(handler: (question: SignInQuestion) => void): Promise<UnlistenFn> {
+  return listen<SignInQuestion>(SIGN_IN_QUESTION_EVENT, (event) => handler(event.payload));
 }
 
 export function isAppError(value: unknown): value is AppError {

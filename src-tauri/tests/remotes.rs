@@ -15,6 +15,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// rclone's sign-in callback server always uses 127.0.0.1:53682, so sign-in tests take turns.
+static CALLBACK_PORT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Starts rcd for a test, or returns None (after a note) when rclone is not available.
 async fn start(dir: &std::path::Path) -> Option<RcdProcess> {
     let Some(binary) = common::find_rclone() else {
@@ -123,6 +126,7 @@ async fn sftp_form_hides_saved_password() {
 
 #[tokio::test]
 async fn browser_sign_in_reports_url_and_can_be_cancelled() {
+    let _port = CALLBACK_PORT.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let Some(process) = start(dir.path()).await else {
         return;
@@ -282,4 +286,93 @@ async fn smb_share_is_stored_and_used_for_the_check() {
 fn health_defaults_are_unknown() {
     let health = orbit_lib::remotes::health::HealthStore::default();
     assert_eq!(health.get("anything"), RemoteHealth::Unknown);
+}
+
+/// Collects what the wizard would see.
+#[derive(Default)]
+struct Seen {
+    urls: Mutex<Vec<String>>,
+    questions: Mutex<Vec<oauth::SignInQuestion>>,
+}
+
+impl oauth::SignInUi for Seen {
+    fn show_url(&self, url: &str) {
+        self.urls.lock().unwrap().push(url.to_owned());
+    }
+    fn ask(&self, question: &oauth::SignInQuestion) {
+        self.questions.lock().unwrap().push(question.clone());
+    }
+}
+
+/// OneDrive goes through rclone's non-interactive flow up to the browser step, and a cancel there
+/// ends the sign-in as cancelled with no half-made entry left behind.
+#[tokio::test]
+async fn onedrive_sign_in_reaches_browser_and_cancel_cleans_up() {
+    let _port = CALLBACK_PORT.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let Some(process) = start(dir.path()).await else {
+        return;
+    };
+    let client = process.client();
+    if std::net::TcpListener::bind("127.0.0.1:53682").is_err() {
+        eprintln!("skipping: 127.0.0.1:53682 is in use");
+        process.stop().await;
+        return;
+    }
+
+    let sessions = Arc::new(oauth::SignInSessions::default());
+    let seen = Arc::new(Seen::default());
+    let sign_in = tokio::spawn({
+        let client = client.clone();
+        let sessions = sessions.clone();
+        let seen = seen.clone();
+        async move {
+            let (_guard, controls) = sessions.begin().unwrap();
+            let params = BTreeMap::new();
+            oauth::run(
+                &client,
+                &*seen,
+                oauth::SignInRequest {
+                    name: "orbit-onedrive",
+                    rclone_type: "onedrive",
+                    params: &params,
+                    timeout: Duration::from_secs(60),
+                },
+                controls,
+            )
+            .await
+        }
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while seen.urls.lock().unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "no sign-in URL reported");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let url = seen.urls.lock().unwrap()[0].clone();
+    assert!(
+        url.starts_with("http://127.0.0.1:53682/auth?state="),
+        "{url}"
+    );
+    assert!(
+        seen.questions.lock().unwrap().is_empty(),
+        "nothing to ask before the browser step"
+    );
+    // A second sign-in while this one runs is refused, so no second browser tab opens.
+    assert!(sessions.begin().is_err());
+
+    // What the Cancel button does: flag the session, then stop rclone's wait. The flow may already
+    // have stopped the wait itself, so "nothing in progress" is fine here.
+    assert!(sessions.cancel());
+    let _ = oauth::cancel(&client).await;
+    let outcome = tokio::time::timeout(Duration::from_secs(30), sign_in)
+        .await
+        .expect("cancel should end sign-in")
+        .unwrap();
+    assert_eq!(outcome.unwrap_err().kind, ErrorKind::Cancelled);
+    assert!(
+        !store::exists(&client, "orbit-onedrive").await.unwrap(),
+        "cancelled sign-in must not leave an entry"
+    );
+    process.stop().await;
 }

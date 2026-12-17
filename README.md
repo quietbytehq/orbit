@@ -25,8 +25,8 @@ The releases are not code-signed yet, so both Windows and some Linux desktops wi
 ### Linux: AppImage
 
 ```bash
-chmod +x orbit_1.0.1_amd64.AppImage
-./orbit_1.0.1_amd64.AppImage
+chmod +x orbit_1.0.2_amd64.AppImage
+./orbit_1.0.2_amd64.AppImage
 ```
 
 Needs a 64-bit x86 system with WebKitGTK 4.1 (Ubuntu 22.04 or newer, Fedora 37 or newer, and
@@ -37,7 +37,7 @@ install FUSE 3 (`sudo apt install fuse3` on Debian and Ubuntu); Orbit tells you 
 ### Linux: Debian and Ubuntu package
 
 ```bash
-sudo apt install ./orbit_1.0.1_amd64.deb
+sudo apt install ./orbit_1.0.2_amd64.deb
 ```
 
 This pulls in WebKitGTK and the tray library. Orbit then appears in your application menu as
@@ -47,7 +47,7 @@ This pulls in WebKitGTK and the tray library. Orbit then appears in your applica
 
 ```bash
 sudo snap install orbit-rclone                                  # from the Snap Store
-sudo snap install --dangerous ./orbit-rclone_1.0.1_amd64.snap   # or from a release file
+sudo snap install --dangerous ./orbit-rclone_1.0.2_amd64.snap   # or from a release file
 sudo snap connect orbit-rclone:fuse-support                     # needed for Drives, see below
 ```
 
@@ -61,7 +61,7 @@ up as "Orbit for rclone", and `orbit-rclone` on a command line launches it.
 
 ### Windows: installer
 
-Run `orbit_1.0.1_x64_en-US.msi`. Windows 10 or 11, 64-bit; WebView2 is already present on current
+Run `orbit_1.0.2_x64_en-US.msi`. Windows 10 or 11, 64-bit; WebView2 is already present on current
 systems. Because the installer is not signed, SmartScreen may show "Windows protected your PC":
 click **More info**, then **Run anyway**. Orbit installs per machine and adds a Start menu entry.
 

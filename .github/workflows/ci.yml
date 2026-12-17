@@ -185,7 +185,7 @@ jobs:
       - name: Place the deb where snapcraft.yaml expects it
         run: |
           mkdir -p dist
-          cp artifact/deb/*.deb dist/
+          cp artifact/deb/*.deb dist/orbit_amd64.deb
           ls -la dist
 
       - name: Build the snap
