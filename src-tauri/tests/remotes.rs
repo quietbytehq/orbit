@@ -293,6 +293,7 @@ fn health_defaults_are_unknown() {
 struct Seen {
     urls: Mutex<Vec<String>>,
     questions: Mutex<Vec<oauth::SignInQuestion>>,
+    steps: Mutex<Vec<oauth::SignInStep>>,
 }
 
 impl oauth::SignInUi for Seen {
@@ -301,6 +302,9 @@ impl oauth::SignInUi for Seen {
     }
     fn ask(&self, question: &oauth::SignInQuestion) {
         self.questions.lock().unwrap().push(question.clone());
+    }
+    fn progress(&self, step: oauth::SignInStep) {
+        self.steps.lock().unwrap().push(step);
     }
 }
 
@@ -337,6 +341,7 @@ async fn onedrive_sign_in_reaches_browser_and_cancel_cleans_up() {
                     rclone_type: "onedrive",
                     params: &params,
                     timeout: Duration::from_secs(60),
+                    setup_step_limit: oauth::SETUP_STEP_LIMIT,
                 },
                 controls,
             )
@@ -374,5 +379,235 @@ async fn onedrive_sign_in_reaches_browser_and_cancel_cleans_up() {
         !store::exists(&client, "orbit-onedrive").await.unwrap(),
         "cancelled sign-in must not leave an entry"
     );
+    process.stop().await;
+}
+
+/// A stand-in for Microsoft's token endpoint: answers every request with a made-up token.
+async fn fake_token_server(hang: bool) -> (String, Arc<Mutex<u32>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let hits = Arc::new(Mutex::new(0u32));
+    let counter = hits.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            *counter.lock().unwrap() += 1;
+            if hang {
+                // Holds the connection open and never answers, like a blocked network.
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(600)).await;
+                    drop(stream);
+                });
+                continue;
+            }
+            let mut buf = vec![0u8; 16 * 1024];
+            let _ = stream.read(&mut buf).await;
+            let body = r#"{"access_token":"fake-access","token_type":"Bearer","refresh_token":"fake-refresh","expires_in":3600}"#;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(reply.as_bytes()).await;
+        }
+    });
+    (base, hits)
+}
+
+/// What a browser does after the person signs in: calls rclone's callback with a code.
+/// Goes through "localhost", as the browser does, so name lookup on the test machine is covered.
+fn browser_returns(state: &str) -> String {
+    use std::io::{Read, Write};
+    let mut stream =
+        std::net::TcpStream::connect(("localhost", 53682)).expect("callback reachable");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let request = format!(
+        "GET /?state={state}&code=fake-code HTTP/1.1\r\nHost: localhost:53682\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut page = String::new();
+    let _ = stream.read_to_string(&mut page);
+    page
+}
+
+/// The case from issue #7: the browser shows "Success", then Orbit must move on to OneDrive's
+/// next question instead of staying on the waiting screen. A fake token endpoint stands in for
+/// Microsoft, so this runs without an account (and on Windows in CI).
+#[tokio::test]
+async fn onedrive_moves_on_after_the_browser_says_success() {
+    let _port = CALLBACK_PORT.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let Some(process) = start(dir.path()).await else {
+        return;
+    };
+    let client = process.client();
+    if std::net::TcpListener::bind("127.0.0.1:53682").is_err() {
+        eprintln!("skipping: 127.0.0.1:53682 is in use");
+        process.stop().await;
+        return;
+    }
+    let (token_base, token_hits) = fake_token_server(false).await;
+
+    let sessions = Arc::new(oauth::SignInSessions::default());
+    let seen = Arc::new(Seen::default());
+    let sign_in = tokio::spawn({
+        let client = client.clone();
+        let sessions = sessions.clone();
+        let seen = seen.clone();
+        let params = params(&[
+            ("client_id", "orbit-test"),
+            ("client_secret", "orbit-test"),
+            ("auth_url", &format!("{token_base}/authorize")),
+            ("token_url", &format!("{token_base}/token")),
+        ]);
+        async move {
+            let (_guard, controls) = sessions.begin().unwrap();
+            oauth::run(
+                &client,
+                &*seen,
+                oauth::SignInRequest {
+                    name: "orbit-onedrive-success",
+                    rclone_type: "onedrive",
+                    params: &params,
+                    timeout: Duration::from_secs(120),
+                    setup_step_limit: Duration::from_secs(60),
+                },
+                controls,
+            )
+            .await
+        }
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while seen.urls.lock().unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "no sign-in URL reported");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let url = seen.urls.lock().unwrap()[0].clone();
+    let state = url
+        .split("state=")
+        .nth(1)
+        .expect("state in link")
+        .to_owned();
+
+    let page = tokio::task::spawn_blocking(move || browser_returns(&state))
+        .await
+        .unwrap();
+    assert!(page.starts_with("HTTP/1.1 200"), "callback page: {page}");
+
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while seen.questions.lock().unwrap().is_empty() {
+        assert!(
+            !sign_in.is_finished(),
+            "sign-in ended before the next question: {:?}",
+            seen.steps.lock().unwrap()
+        );
+        assert!(
+            Instant::now() < deadline,
+            "stuck after the browser said Success; steps: {:?}",
+            seen.steps.lock().unwrap()
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        *token_hits.lock().unwrap() >= 1,
+        "rclone fetched the token from the stand-in"
+    );
+    assert_eq!(seen.questions.lock().unwrap()[0].field.key, "config_type");
+    let steps = seen.steps.lock().unwrap().clone();
+    assert!(
+        steps.contains(&oauth::SignInStep::FinishingSetup),
+        "the wizard is told the browser came back: {steps:?}"
+    );
+
+    assert!(sessions.cancel());
+    let outcome = tokio::time::timeout(Duration::from_secs(30), sign_in)
+        .await
+        .expect("cancel should end sign-in")
+        .unwrap();
+    assert_eq!(outcome.unwrap_err().kind, ErrorKind::Cancelled);
+    assert!(
+        !store::exists(&client, "orbit-onedrive-success")
+            .await
+            .unwrap(),
+        "cancelled sign-in must not leave an entry"
+    );
+    process.stop().await;
+}
+
+/// If the token fetch hangs after "Success" (a blocked network, say), Orbit stops after the setup
+/// limit with a clear message instead of waiting the full ten minutes.
+#[tokio::test]
+async fn hanging_setup_after_success_is_reported() {
+    let _port = CALLBACK_PORT.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let Some(process) = start(dir.path()).await else {
+        return;
+    };
+    let client = process.client();
+    if std::net::TcpListener::bind("127.0.0.1:53682").is_err() {
+        eprintln!("skipping: 127.0.0.1:53682 is in use");
+        process.stop().await;
+        return;
+    }
+    let (token_base, _hits) = fake_token_server(true).await;
+    let sessions = Arc::new(oauth::SignInSessions::default());
+    let seen = Arc::new(Seen::default());
+    let sign_in = tokio::spawn({
+        let client = client.clone();
+        let sessions = sessions.clone();
+        let seen = seen.clone();
+        let params = params(&[
+            ("client_id", "orbit-test"),
+            ("client_secret", "orbit-test"),
+            ("auth_url", &format!("{token_base}/authorize")),
+            ("token_url", &format!("{token_base}/token")),
+        ]);
+        async move {
+            let (_guard, controls) = sessions.begin().unwrap();
+            oauth::run(
+                &client,
+                &*seen,
+                oauth::SignInRequest {
+                    name: "orbit-onedrive-hang",
+                    rclone_type: "onedrive",
+                    params: &params,
+                    timeout: Duration::from_secs(120),
+                    setup_step_limit: Duration::from_secs(5),
+                },
+                controls,
+            )
+            .await
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while seen.urls.lock().unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "no sign-in URL reported");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let url = seen.urls.lock().unwrap()[0].clone();
+    let state = url.split("state=").nth(1).unwrap().to_owned();
+    let page = tokio::task::spawn_blocking(move || browser_returns(&state))
+        .await
+        .unwrap();
+    assert!(page.starts_with("HTTP/1.1 200"), "callback page: {page}");
+
+    let outcome = tokio::time::timeout(Duration::from_secs(40), sign_in)
+        .await
+        .expect("Orbit must give up on a hanging setup")
+        .unwrap();
+    let err = outcome.unwrap_err();
+    assert_eq!(err.message, orbit_lib::text::SIGN_IN_SETUP_STALLED);
+    assert!(
+        seen.steps
+            .lock()
+            .unwrap()
+            .contains(&oauth::SignInStep::FinishingSetup)
+    );
+    assert!(!store::exists(&client, "orbit-onedrive-hang").await.unwrap());
     process.stop().await;
 }

@@ -4,6 +4,7 @@
 //! endpoints, into rclone's own config file.
 
 pub mod commands;
+pub mod diagnostics;
 pub mod health;
 pub mod oauth;
 pub mod providers;

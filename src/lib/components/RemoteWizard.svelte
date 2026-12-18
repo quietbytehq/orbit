@@ -1,11 +1,12 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { api, asAppError, onSignInQuestion, onSignInUrl } from "$lib/api";
-  import type { AppError, ConnectionTest, ProviderDef, RemoteForm, SignInQuestion } from "$lib/api/types";
+  import { api, asAppError, onSignInQuestion, onSignInStep, onSignInUrl } from "$lib/api";
+  import type { AppError, ConnectionTest, ProviderDef, RemoteForm, SignInQuestion, SignInStep } from "$lib/api/types";
   import { text } from "$lib/text/index.svelte";
   import { isValidRemoteName } from "$lib/util/remote";
   import { canSendAnswer, initialAnswer, isCancelled } from "$lib/util/signin";
+  import { isFinishing, SLOW_SIGN_IN_MS } from "$lib/util/signin-step";
   import ErrorNote from "./ErrorNote.svelte";
   import FieldInput from "./FieldInput.svelte";
 
@@ -34,6 +35,23 @@
   let question = $state<SignInQuestion | null>(null);
   let answer = $state("");
   let answering = $state(false);
+  let signInStep = $state<SignInStep | null>(null);
+  let slow = $state(false);
+  let slowTimer: ReturnType<typeof setTimeout> | undefined;
+  let details = $state<string | null>(null);
+  let detailsCopied = $state(false);
+  const GOOGLE_CLIENT_GUIDE = "https://github.com/quietbytehq/orbit/blob/main/docs/google-client-id.md";
+
+  async function showDetails() {
+    detailsCopied = false;
+    try {
+      details = await api.signInDiagnostics();
+      await navigator.clipboard.writeText(details);
+      detailsCopied = true;
+    } catch {
+      // The text stays on screen to copy by hand if the clipboard is not available.
+    }
+  }
   let result = $state<ConnectionTest | null>(null);
   let savedName = $state<string | null>(null);
 
@@ -52,6 +70,8 @@
         // The URL is still shown on screen, so the user can copy it.
       });
     }).then((stop) => (unlisten = stop));
+    let unlistenStep: (() => void) | undefined;
+    onSignInStep((next) => (signInStep = next)).then((stop) => (unlistenStep = stop));
     let unlistenQuestion: (() => void) | undefined;
     onSignInQuestion((next) => {
       question = next;
@@ -61,6 +81,8 @@
     return () => {
       unlisten?.();
       unlistenQuestion?.();
+      unlistenStep?.();
+      clearTimeout(slowTimer);
     };
   });
 
@@ -99,6 +121,11 @@
     error = null;
     signInUrl = null;
     question = null;
+    signInStep = null;
+    slow = false;
+    details = null;
+    clearTimeout(slowTimer);
+    slowTimer = setTimeout(() => (slow = true), SLOW_SIGN_IN_MS);
     try {
       await api.startBrowserSignIn({ providerId: provider.id, name: name.trim(), values: {} });
       savedName = name.trim();
@@ -112,6 +139,8 @@
       busy = false;
       signInUrl = null;
       question = null;
+      slow = false;
+      clearTimeout(slowTimer);
     }
   }
 
@@ -265,8 +294,25 @@
             </div>
           </form>
         {:else if busy}
-          <p class="help">{signInUrl ? text.s.wizard.signInWaiting : text.s.wizard.signInStarting}</p>
-          {#if signInUrl}
+          <p class="help" role="status">
+            {isFinishing(signInStep)
+              ? text.s.wizard.signInFinishing
+              : signInUrl
+                ? text.s.wizard.signInWaiting
+                : text.s.wizard.signInStarting}
+          </p>
+          {#if signInUrl && provider.id === "drive"}
+            <p class="help">
+              {text.s.wizard.googleBlockedHint}
+              <a href={GOOGLE_CLIENT_GUIDE} target="_blank" rel="noopener">{text.s.wizard.googleBlockedLink}</a>.
+            </p>
+          {/if}
+          {#if slow}
+            <h3>{text.s.wizard.signInSlowTitle}</h3>
+            <p class="help">{text.s.wizard.signInSlowHelp}</p>
+            {@render detailsBlock()}
+          {/if}
+          {#if signInUrl && !isFinishing(signInStep)}
             <p class="url">
               {text.s.wizard.signInLinkIntro} <a href={signInUrl} target="_blank" rel="noopener">{text.s.wizard.signInLink}</a>.
             </p>
@@ -277,6 +323,9 @@
         {:else}
           <p class="help">{text.s.wizard.signInHelp(provider.tagline)}</p>
           <ErrorNote {error} />
+          {#if error}
+            {@render detailsBlock()}
+          {/if}
           <div class="actions">
             <button type="button" class="button" onclick={() => (step = "name")}>{text.s.common.back}</button>
             <button type="button" class="button primary" onclick={signIn} disabled={busy}>{text.s.wizard.signInButton(provider.title)}</button>
@@ -307,7 +356,29 @@
   </div>
 {/if}
 
+{#snippet detailsBlock()}
+  <div class="details">
+    <button type="button" class="button" onclick={showDetails}>{text.s.wizard.detailsButton}</button>
+    {#if details}
+      <p class="help">{detailsCopied ? text.s.wizard.detailsCopied : text.s.wizard.detailsIntro}</p>
+      <textarea readonly rows="10" aria-label={text.s.wizard.detailsButton}>{details}</textarea>
+    {/if}
+  </div>
+{/snippet}
+
 <style>
+  .details {
+    display: grid;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .details textarea {
+    width: 100%;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    resize: vertical;
+  }
+
   .card {
     max-width: 560px;
   }

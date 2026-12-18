@@ -186,6 +186,19 @@ Wizard rules:
   are answered by Orbit (browser sign-in, Google's shared client, drive confirmation, rclone defaults
   for Google Drive and Dropbox). OneDrive's follow-ups (what to connect, which drive when there is
   more than one, SharePoint site details) are shown in the wizard in plain language.
+- After the browser comes back (rclone's `config/oauthstatus` stops reporting the link), each
+  remaining setup step may take at most 2 minutes; past that the sign-in stops with "You signed in,
+  but the setup did not finish" instead of waiting the full 10 minutes. The wizard shows "Signed in.
+  Finishing the setup…" at that point, offers help and "Copy details for a bug report" after 2
+  minutes on the waiting screen, and offers "Copy details" after any sign-in error. The details
+  (Orbit and rclone versions, system, steps reached with times, outcome, WinFsp state, drive letters
+  or folders with the home folder shortened, and sign-in lines from rclone's log with link queries
+  removed) never include tokens, links, answers, storage names or file names.
+- Orbit passes `config_auth_no_browser=true` during setup so rclone does not open a second browser
+  tab; rclone does not save it.
+- Google Drive has two optional fields for the person's own Google client ID and secret (for when
+  Google turns away rclone's shared client with `rate_limit_exceeded`); rclone stores them in its
+  config. A rate-limit error gets its own plain message. Guide: `docs/google-client-id.md`.
 - Only one browser sign-in runs at a time; the sign-in button is disabled while one is open. Cancel
   stops rclone's wait (`config/oauthstop`). A failed, cancelled or timed-out (10 minutes) sign-in
   removes the half-created entry.
@@ -345,7 +358,7 @@ Each milestone is committed to local git with a message describing it. Nothing i
   `rclone-<target-triple>` (`.exe` on Windows).
 - Linux: `tauri build --bundles appimage,deb`, then `snapcraft` for the snap (CI does both).
 - Windows: `tauri build --bundles msi`.
-- Version: Orbit 1.0.2. App identifier `com.orbit.rclone`.
+- Version: Orbit 1.0.3. App identifier `com.orbit.rclone`.
 - Licence: Apache-2.0 (LICENSE, NOTICE). rclone is MIT and bundled unmodified as a sidecar.
 - Snap: `snap/snapcraft.yaml`, store name `orbit-rclone` (command `orbit-rclone`; the display name
   stays "Orbit for rclone"), base core24, strict confinement, built from the `.deb` with the

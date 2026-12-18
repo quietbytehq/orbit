@@ -32,6 +32,9 @@ pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const URL_POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// Far more than any service asks. Stops a loop if rclone keeps asking the same thing.
 const MAX_STEPS: usize = 40;
+/// Once the browser has come back, each remaining step is quick (a few web requests). If one takes
+/// longer than this, report it instead of leaving the person on a waiting screen.
+pub const SETUP_STEP_LIMIT: Duration = Duration::from_secs(2 * 60);
 /// rclone's setup-only setting that stops it opening the browser itself.
 const NO_BROWSER_KEY: &str = "config_auth_no_browser";
 
@@ -278,7 +281,30 @@ fn text_field(option: &RcOption, label: &str, help: &str) -> QuestionField {
 }
 
 fn failed(details: String) -> AppError {
-    AppError::new(ErrorKind::Rclone, text::SIGN_IN_FAILED).with_details(details)
+    let message = if is_rate_limited(&details) {
+        text::SIGN_IN_RATE_LIMITED
+    } else {
+        text::SIGN_IN_FAILED
+    };
+    AppError::new(ErrorKind::Rclone, message).with_details(details)
+}
+
+/// Google (and sometimes Microsoft) refuse sign-ins when the shared rclone sign-in app is used
+/// too much. The error text varies; these are the forms seen in the wild.
+fn is_rate_limited(details: &str) -> bool {
+    let lower = details.to_ascii_lowercase();
+    [
+        "rate_limit_exceeded",
+        "ratelimitexceeded",
+        "rate limit exceeded",
+        "userratelimitexceeded",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+fn stalled() -> AppError {
+    AppError::new(ErrorKind::Rclone, text::SIGN_IN_SETUP_STALLED)
 }
 
 fn cancelled() -> AppError {
@@ -336,6 +362,39 @@ impl SignInEngine for RcClient {
 pub trait SignInUi {
     fn show_url(&self, url: &str);
     fn ask(&self, question: &SignInQuestion);
+    /// A step reached, for the wizard's status line and for diagnostics. Never holds secrets.
+    fn progress(&self, _step: SignInStep) {}
+}
+
+/// Steps of a sign-in, in the order they normally happen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "step", content = "key", rename_all = "camelCase")]
+pub enum SignInStep {
+    /// The sign-in page is open; waiting for the browser to come back.
+    WaitingForBrowser,
+    /// The browser came back; rclone is finishing the setup.
+    FinishingSetup,
+    /// A question went to the person (its key, such as `config_type`).
+    Asked(String),
+    /// The person answered.
+    Answered(String),
+    /// Orbit answered a question itself.
+    AnsweredAutomatically(String),
+    Done,
+}
+
+impl SignInStep {
+    /// Plain description for diagnostics.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::WaitingForBrowser => "waiting for the browser sign-in".to_owned(),
+            Self::FinishingSetup => "browser sign-in finished; finishing setup".to_owned(),
+            Self::Asked(key) => format!("asked the person: {key}"),
+            Self::Answered(key) => format!("person answered: {key}"),
+            Self::AnsweredAutomatically(key) => format!("answered automatically: {key}"),
+            Self::Done => "done".to_owned(),
+        }
+    }
 }
 
 /// Answers typed in the wizard, and the cancel signal.
@@ -348,7 +407,10 @@ pub struct SignInRequest<'a> {
     pub name: &'a str,
     pub rclone_type: &'a str,
     pub params: &'a BTreeMap<String, String>,
+    /// The whole sign-in, including the time the person spends in the browser.
     pub timeout: Duration,
+    /// Each step after the browser comes back (normally `SETUP_STEP_LIMIT`).
+    pub setup_step_limit: Duration,
 }
 
 /// Runs the whole sign-in. On any failure, cancel or timeout the half-made entry is removed.
@@ -360,7 +422,9 @@ pub async fn run<E: SignInEngine, U: SignInUi>(
 ) -> AppResult<()> {
     let result = steps(engine, ui, &request, &mut controls).await;
     if let Err(err) = &result {
-        if err.kind == ErrorKind::Cancelled || err.message == text::SIGN_IN_TIMED_OUT {
+        let gave_up =
+            [text::SIGN_IN_TIMED_OUT, text::SIGN_IN_SETUP_STALLED].contains(&err.message.as_str());
+        if err.kind == ErrorKind::Cancelled || gave_up {
             // Frees rclone's callback port for the next attempt. Harmless if nothing waits.
             engine.stop_browser_wait().await;
         }
@@ -379,6 +443,7 @@ async fn steps<E: SignInEngine, U: SignInUi>(
     let asks = asks_questions(request.rclone_type);
     let mut next: Option<(String, String)> = None;
     let mut announced = false;
+    let mut browser_done = false;
     // Orbit opens the sign-in page itself (and shows the link). Without this rclone opens it too,
     // which gives two browser tabs on Windows (issue #7). rclone reads it during setup only and
     // does not save it in the config file (checked on 1.75.1).
@@ -403,6 +468,13 @@ async fn steps<E: SignInEngine, U: SignInUi>(
             return Err(timed_out());
         }
 
+        // After the browser step every call should be quick; do not wait the full ten minutes.
+        let limit = |from: Instant| deadline.min(from + request.setup_step_limit);
+        let mut step_deadline = if browser_done {
+            limit(Instant::now())
+        } else {
+            deadline
+        };
         let answer = {
             let create = engine.create(&body, remaining);
             tokio::pin!(create);
@@ -410,17 +482,35 @@ async fn steps<E: SignInEngine, U: SignInUi>(
             loop {
                 tokio::select! {
                     result = &mut create => break result,
-                    _ = ticker.tick(), if !announced => {
-                        if let Some(url) = engine.sign_in_url().await {
-                            ui.show_url(&url);
-                            announced = true;
+                    // Watch rclone's browser wait: the link appears when it starts, and goes away
+                    // as soon as the browser comes back (before rclone fetches the token).
+                    _ = ticker.tick(), if !browser_done => {
+                        let url = engine.sign_in_url().await;
+                        match (&url, announced) {
+                            (Some(url), false) => {
+                                ui.show_url(url);
+                                ui.progress(SignInStep::WaitingForBrowser);
+                                announced = true;
+                            }
+                            (None, true) => {
+                                browser_done = true;
+                                ui.progress(SignInStep::FinishingSetup);
+                                step_deadline = limit(Instant::now());
+                            }
+                            _ => {}
                         }
                     }
                     _ = cancel_requested(&mut controls.cancel) => return Err(cancelled()),
-                    _ = tokio::time::sleep_until(deadline) => return Err(timed_out()),
+                    _ = tokio::time::sleep_until(step_deadline) => {
+                        return Err(if step_deadline < deadline { stalled() } else { timed_out() });
+                    }
                 }
             }
         };
+        if announced && !browser_done && answer.is_ok() {
+            browser_done = true;
+            ui.progress(SignInStep::FinishingSetup);
+        }
         let value = match answer {
             Ok(value) => value,
             // Cancel stops rclone's wait, which makes the create call fail. Report the cancel.
@@ -433,6 +523,7 @@ async fn steps<E: SignInEngine, U: SignInUi>(
 
         let out: ConfigOut = serde_json::from_value(value)?;
         if out.state.is_empty() {
+            ui.progress(SignInStep::Done);
             return Ok(());
         }
         let Some(option) = out.option else {
@@ -444,17 +535,23 @@ async fn steps<E: SignInEngine, U: SignInUi>(
         };
 
         let result = match decide(asks, &option, &out.error)? {
-            Step::Answer(answer) => answer,
+            Step::Answer(answer) => {
+                ui.progress(SignInStep::AnsweredAutomatically(option.name.clone()));
+                answer
+            }
             Step::Ask(question) => {
+                ui.progress(SignInStep::Asked(option.name.clone()));
                 ui.ask(&question);
-                tokio::select! {
+                let answer = tokio::select! {
                     answer = controls.answers.recv() => match answer {
                         Some(answer) => answer.trim().to_owned(),
                         None => return Err(cancelled()),
                     },
                     _ = cancel_requested(&mut controls.cancel) => return Err(cancelled()),
                     _ = tokio::time::sleep_until(deadline) => return Err(timed_out()),
-                }
+                };
+                ui.progress(SignInStep::Answered(option.name.clone()));
+                answer
             }
         };
         next = Some((out.state, result));
@@ -501,6 +598,7 @@ pub async fn create_with_browser(
             rclone_type,
             params,
             timeout: SIGN_IN_TIMEOUT,
+            setup_step_limit: SETUP_STEP_LIMIT,
         },
         Controls { answers, cancel },
     )
@@ -524,9 +622,23 @@ struct Session {
 }
 
 /// The sign-in in progress, if any. Only one runs at a time: rclone's callback server uses a
-/// fixed port, and a second attempt would open a second browser tab.
+/// fixed port, and a second attempt would open a second browser tab. Also keeps a record of the
+/// last attempt for "copy details" (steps and outcome only; no tokens, links or answers).
 #[derive(Default)]
-pub struct SignInSessions(Mutex<Option<Session>>);
+pub struct SignInSessions(Mutex<Option<Session>>, Mutex<Option<AttemptRecord>>);
+
+/// What happened in the last sign-in attempt, for diagnostics.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttemptRecord {
+    pub service: String,
+    pub started: std::time::SystemTime,
+    started_at: std::time::Instant,
+    /// Seconds since the start, and the step.
+    pub steps: Vec<(u64, String)>,
+    pub outcome: Option<String>,
+}
+
+const MAX_RECORDED_STEPS: usize = 40;
 
 /// Ends the session when the sign-in command returns, however it returns.
 pub struct SessionGuard<'a>(&'a SignInSessions);
@@ -550,6 +662,37 @@ impl SignInSessions {
             cancel: cancel_tx,
         });
         Ok((SessionGuard(self), Controls { answers, cancel }))
+    }
+
+    /// Starts a fresh record for diagnostics.
+    pub fn record_start(&self, service: &str) {
+        *self.1.lock().unwrap_or_else(|e| e.into_inner()) = Some(AttemptRecord {
+            service: service.to_owned(),
+            started: std::time::SystemTime::now(),
+            started_at: std::time::Instant::now(),
+            steps: Vec::new(),
+            outcome: None,
+        });
+    }
+
+    pub fn record_step(&self, step: &str) {
+        let mut slot = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(record) = slot.as_mut().filter(|r| r.steps.len() < MAX_RECORDED_STEPS) {
+            let secs = record.started_at.elapsed().as_secs();
+            record.steps.push((secs, step.to_owned()));
+        }
+    }
+
+    pub fn record_outcome(&self, outcome: &str) {
+        if let Some(record) = self.1.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            let secs = record.started_at.elapsed().as_secs();
+            record.outcome = Some(format!("after {secs}s: {outcome}"));
+        }
+    }
+
+    /// The last attempt, with how long ago its steps were when still running.
+    pub fn last_attempt(&self) -> Option<AttemptRecord> {
+        self.1.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn answer(&self, answer: String) -> AppResult<()> {
@@ -588,6 +731,8 @@ mod tests {
         replies: Mutex<VecDeque<AppResult<Value>>>,
         bodies: Mutex<Vec<Value>>,
         url: Option<String>,
+        /// When set, the link is reported this many times, then rclone's wait ends.
+        url_polls: Option<Mutex<u32>>,
         discarded: Mutex<Vec<String>>,
         stopped: Mutex<u32>,
         /// When set, a create call waits here until notified (stands in for the browser wait).
@@ -619,6 +764,13 @@ mod tests {
                 .unwrap_or_else(|| Ok(json!({ "State": "" })))
         }
         async fn sign_in_url(&self) -> Option<String> {
+            if let Some(left) = &self.url_polls {
+                let mut left = left.lock().unwrap();
+                if *left == 0 {
+                    return None;
+                }
+                *left -= 1;
+            }
             self.url.clone()
         }
         async fn stop_browser_wait(&self) {
@@ -633,6 +785,7 @@ mod tests {
     struct Recorder {
         urls: Mutex<Vec<String>>,
         questions: Mutex<Vec<SignInQuestion>>,
+        steps: Mutex<Vec<SignInStep>>,
     }
 
     impl SignInUi for Recorder {
@@ -641,6 +794,9 @@ mod tests {
         }
         fn ask(&self, question: &SignInQuestion) {
             self.questions.lock().unwrap().push(question.clone());
+        }
+        fn progress(&self, step: SignInStep) {
+            self.steps.lock().unwrap().push(step);
         }
     }
 
@@ -692,6 +848,7 @@ mod tests {
             rclone_type,
             params,
             timeout: Duration::from_secs(5),
+            setup_step_limit: Duration::from_secs(5),
         }
     }
 
@@ -1013,5 +1170,86 @@ mod tests {
         assert_eq!(value["field"]["key"], "config_site_url");
         assert_eq!(value["field"]["default"], Value::Null);
         assert!(value.get("problem").is_none());
+    }
+
+    #[tokio::test]
+    async fn setup_that_hangs_after_the_browser_is_reported_not_left_waiting() {
+        // The browser comes back (the link goes away), then rclone never answers: the Windows
+        // report in issue #7. Orbit must stop after the setup limit with a clear message.
+        let hold = Arc::new(tokio::sync::Notify::new());
+        let engine = Script {
+            hold: Some(hold),
+            url: Some("http://127.0.0.1:53682/auth?state=x".into()),
+            url_polls: Some(Mutex::new(2)),
+            ..Script::new(vec![])
+        };
+        let ui = Recorder::default();
+        let sessions = SignInSessions::default();
+        let (_guard, controls) = sessions.begin().unwrap();
+        let params = BTreeMap::new();
+        let mut req = request("onedrive", &params);
+        req.timeout = Duration::from_secs(30);
+        req.setup_step_limit = Duration::from_millis(300);
+        let started = Instant::now();
+        let err = run(&engine, &ui, req, controls).await.unwrap_err();
+        assert_eq!(err.message, text::SIGN_IN_SETUP_STALLED);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "must not wait the full timeout"
+        );
+        let steps = ui.steps.lock().unwrap();
+        assert_eq!(
+            *steps,
+            [SignInStep::WaitingForBrowser, SignInStep::FinishingSetup]
+        );
+        assert_eq!(*engine.discarded.lock().unwrap(), ["Work"]);
+        assert_eq!(*engine.stopped.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn steps_are_reported_in_order() {
+        let engine = Script::new(vec![
+            Ok(is_local()),
+            Ok(onedrive_types()),
+            Ok(json!({ "State": "" })),
+        ]);
+        let ui = Recorder::default();
+        let sessions = SignInSessions::default();
+        let (_guard, controls) = sessions.begin().unwrap();
+        sessions.answer("onedrive".into()).unwrap();
+        let params = BTreeMap::new();
+        run(&engine, &ui, request("onedrive", &params), controls)
+            .await
+            .unwrap();
+        assert_eq!(
+            *ui.steps.lock().unwrap(),
+            [
+                SignInStep::AnsweredAutomatically("config_is_local".into()),
+                SignInStep::Asked("config_type".into()),
+                SignInStep::Answered("config_type".into()),
+                SignInStep::Done,
+            ]
+        );
+    }
+
+    #[test]
+    fn rate_limit_errors_get_their_own_message() {
+        let err = failed("oauth2: \"rate_limit_exceeded\" \"Rate Limit Exceeded\"".into());
+        assert_eq!(err.message, text::SIGN_IN_RATE_LIMITED);
+        assert!(err.details.unwrap().contains("rate_limit_exceeded"));
+        assert_eq!(failed("bad code".into()).message, text::SIGN_IN_FAILED);
+    }
+
+    #[test]
+    fn attempt_record_keeps_steps_and_outcome() {
+        let sessions = SignInSessions::default();
+        assert!(sessions.last_attempt().is_none());
+        sessions.record_start("onedrive");
+        sessions.record_step("waiting for the browser sign-in");
+        sessions.record_outcome("failed: x");
+        let record = sessions.last_attempt().unwrap();
+        assert_eq!(record.service, "onedrive");
+        assert_eq!(record.steps[0].1, "waiting for the browser sign-in");
+        assert!(record.outcome.unwrap().ends_with("failed: x"));
     }
 }

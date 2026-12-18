@@ -235,6 +235,7 @@ pub fn run() {
             remotes::commands::create_remote,
             remotes::commands::start_browser_sign_in,
             remotes::commands::answer_sign_in_question,
+            remotes::commands::sign_in_diagnostics,
             remotes::commands::cancel_browser_sign_in,
             remotes::commands::update_remote,
             remotes::commands::rename_remote,

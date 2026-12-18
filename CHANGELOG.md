@@ -3,6 +3,21 @@
 All notable changes to Orbit for rclone. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.3] - 2026-12-18
+
+### Fixed
+- A sign-in that stalls after the browser says "Success" no longer leaves Orbit on the waiting screen
+  for ten minutes (issue #7). Orbit notices when the browser comes back, shows "Signed in. Finishing
+  the setup…", and stops with a clear message if the setup does not finish within two minutes.
+
+### Added
+- "Copy details for a bug report" in the sign-in wizard, after an error or when signing in takes more
+  than two minutes. The details show Orbit and rclone versions, the system, the steps reached and the
+  error, and hold no passwords, links or file names.
+- Google Drive: optional fields for your own Google client ID and secret, for when Google shows
+  "Access blocked … rate_limit_exceeded" for the shared sign-in. Guide: docs/google-client-id.md.
+- A plain message when a service turns a sign-in away for being rate limited.
+
 ## [1.0.2] - 2026-12-17
 
 ### Fixed
@@ -118,6 +133,7 @@ Initial release.
 - Settings: theme, concurrent transfers, custom rclone path, log level, splash on or off.
 - Packaging as AppImage and .deb on Linux and .msi on Windows.
 
+[1.0.3]: https://github.com/quietbytehq/orbit/releases/tag/v1.0.3
 [1.0.2]: https://github.com/quietbytehq/orbit/releases/tag/v1.0.2
 [1.0.1]: https://github.com/quietbytehq/orbit/releases/tag/v1.0.1
 [1.0.0]: https://github.com/quietbytehq/orbit/releases/tag/v1.0.0

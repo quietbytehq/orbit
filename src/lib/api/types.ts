@@ -72,6 +72,15 @@ export interface SignInQuestion {
   problemDetails?: string;
 }
 
+/** Mirrors `oauth::SignInStep`: how far a browser sign-in has got. */
+export type SignInStep =
+  | { step: "waitingForBrowser" }
+  | { step: "finishingSetup" }
+  | { step: "asked"; key: string }
+  | { step: "answered"; key: string }
+  | { step: "answeredAutomatically"; key: string }
+  | { step: "done" };
+
 /** Mirrors `providers::ProviderDef`. */
 export interface ProviderDef {
   id: string;

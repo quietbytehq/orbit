@@ -57,6 +57,8 @@ pub const SIGN_IN_FAILED: &str =
 pub const SIGN_IN_CANCELLED: &str = "The sign-in was cancelled.";
 pub const SIGN_IN_TIMED_OUT: &str =
     "The sign-in took too long, so Orbit stopped waiting. Try again when you are ready.";
+pub const SIGN_IN_SETUP_STALLED: &str = "You signed in, but the setup did not finish. Try again. If it happens again, use \"Copy details\" and send them to us.";
+pub const SIGN_IN_RATE_LIMITED: &str = "The service turned the sign-in away because too many people are using the shared sign-in Orbit relies on right now. Try again later, or add your own Google client ID (see \"Own Google client\" in the guide).";
 pub const SIGN_IN_ALREADY_RUNNING: &str =
     "A sign-in is already open. Finish it in your browser, or cancel it first.";
 pub const SIGN_IN_NOT_WAITING: &str = "Orbit is not waiting for an answer right now.";
@@ -268,6 +270,8 @@ mod tests {
             SIGN_IN_CANCELLED,
             SIGN_IN_TIMED_OUT,
             SIGN_IN_ALREADY_RUNNING,
+            SIGN_IN_SETUP_STALLED,
+            SIGN_IN_RATE_LIMITED,
             SIGN_IN_NOT_WAITING,
             SIGN_IN_ANSWER_DID_NOT_WORK,
             Q_TYPE_LABEL,

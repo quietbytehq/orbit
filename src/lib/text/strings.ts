@@ -108,6 +108,16 @@ export function buildStrings(platform: Platform) {
       signInHelp: (tagline: string) => `${tagline} Orbit opens your browser for the usual sign-in page; your password never goes through Orbit.`,
       signInButton: (service: string) => `Sign in with ${service}`,
       signInStarting: "Opening your browser…",
+      signInFinishing: "Signed in. Finishing the setup…",
+      signInSlowTitle: "Taking a while?",
+      signInSlowHelp:
+        "If your browser already says you are signed in, or shows an error, Orbit may be stuck. You can cancel and try again, or copy the details below and send them to us.",
+      googleBlockedHint:
+        "If Google says \"Access blocked\" or \"rate_limit_exceeded\", too many people are using the shared sign-in right now. Try again later, or add your own Google client ID.",
+      googleBlockedLink: "How to get your own Google client ID",
+      detailsButton: "Copy details for a bug report",
+      detailsCopied: "Copied. Paste them into your bug report.",
+      detailsIntro: "These details hold no passwords, links or file names. Check them before sharing.",
       questionTitle: "One more step",
       questionIntro: (service: string) => `You are signed in to ${service}. Orbit needs one more answer to finish.`,
       signInOnlyInBrowser: (service: string) =>

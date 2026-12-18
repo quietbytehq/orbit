@@ -13,8 +13,11 @@ pub const SIGN_IN_URL_EVENT: &str = "wizard://sign-in-url";
 /// Emitted with a `SignInQuestion` when the sign-in needs an answer from the person.
 pub const SIGN_IN_QUESTION_EVENT: &str = "wizard://sign-in-question";
 
-/// Sends sign-in progress to the wizard as events.
-struct WizardEvents<'a>(&'a AppHandle);
+/// Emitted with a `SignInStep` as the sign-in moves on (for the wizard's status line).
+pub const SIGN_IN_STEP_EVENT: &str = "wizard://sign-in-step";
+
+/// Sends sign-in progress to the wizard as events and keeps the record for diagnostics.
+struct WizardEvents<'a>(&'a AppHandle, &'a oauth::SignInSessions);
 
 impl oauth::SignInUi for WizardEvents<'_> {
     fn show_url(&self, url: &str) {
@@ -22,6 +25,10 @@ impl oauth::SignInUi for WizardEvents<'_> {
     }
     fn ask(&self, question: &oauth::SignInQuestion) {
         let _ = self.0.emit(SIGN_IN_QUESTION_EVENT, question);
+    }
+    fn progress(&self, step: oauth::SignInStep) {
+        self.1.record_step(&step.describe());
+        let _ = self.0.emit(SIGN_IN_STEP_EVENT, &step);
     }
 }
 
@@ -135,20 +142,49 @@ pub async fn start_browser_sign_in(
     let params = providers::build_parameters(provider, &request.values, None)?;
     let client = supervisor.client()?;
     ensure_name_free(&client, &name).await?;
-    oauth::run(
+    sessions.record_start(provider.rclone_type);
+    let outcome = oauth::run(
         &client,
-        &WizardEvents(&app),
+        &WizardEvents(&app, &sessions),
         oauth::SignInRequest {
             name: &name,
             rclone_type: provider.rclone_type,
             params: &params,
             timeout: oauth::SIGN_IN_TIMEOUT,
+            setup_step_limit: oauth::SETUP_STEP_LIMIT,
         },
         controls,
     )
-    .await?;
+    .await;
+    match &outcome {
+        Ok(()) => sessions.record_outcome("finished"),
+        Err(err) => sessions.record_outcome(&match &err.details {
+            Some(details) => format!("{} ({details})", err.message),
+            None => err.message.clone(),
+        }),
+    }
+    outcome?;
     health.forget(&name);
     Ok(summary(provider, &name, &std::collections::BTreeMap::new()))
+}
+
+/// A plain-text report of the last sign-in attempt, for bug reports. Holds no tokens, links,
+/// answers or file names; the person sees it before copying.
+#[tauri::command]
+pub async fn sign_in_diagnostics(
+    supervisor: State<'_, Supervisor>,
+    sessions: State<'_, oauth::SignInSessions>,
+    paths: State<'_, crate::paths::AppPaths>,
+    app: AppHandle,
+) -> AppResult<String> {
+    let client = supervisor.client().ok();
+    Ok(super::diagnostics::report(
+        &app.package_info().version.to_string(),
+        client.as_ref(),
+        sessions.last_attempt(),
+        &paths.rclone_log(),
+    )
+    .await)
 }
 
 /// Passes the person's answer to the question the sign-in is waiting on.

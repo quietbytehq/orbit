@@ -93,16 +93,36 @@ const S3_PROVIDERS: &[Choice] = &[
     },
 ];
 
-const DRIVE_FIELDS: &[FieldDef] = &[FieldDef {
-    key: "scope",
-    label: "Access",
-    help: "Read-only stops Orbit from changing anything in this account.",
-    kind: FieldKind::Choice {
-        options: DRIVE_SCOPES,
+const DRIVE_FIELDS: &[FieldDef] = &[
+    FieldDef {
+        key: "scope",
+        label: "Access",
+        help: "Read-only stops Orbit from changing anything in this account.",
+        kind: FieldKind::Choice {
+            options: DRIVE_SCOPES,
+        },
+        required: false,
+        default: Some("drive"),
     },
-    required: false,
-    default: Some("drive"),
-}];
+    // Optional: a Google client of the person's own, for when Google turns away the shared
+    // rclone one ("rate_limit_exceeded"). rclone keeps both values in its own config file.
+    FieldDef {
+        key: "client_id",
+        label: "Your own Google client ID (optional)",
+        help: "Leave empty. Only needed if Google says \"rate_limit_exceeded\". Ends in .apps.googleusercontent.com.",
+        kind: FieldKind::Text,
+        required: false,
+        default: None,
+    },
+    FieldDef {
+        key: "client_secret",
+        label: "Your own Google client secret (optional)",
+        help: "Goes with the client ID above.",
+        kind: FieldKind::Text,
+        required: false,
+        default: None,
+    },
+];
 
 const S3_FIELDS: &[FieldDef] = &[
     FieldDef {
