@@ -3,7 +3,7 @@
 //! `config/create` with `opt.nonInteractive` never blocks on a question. Each call either
 //! finishes (empty `State`) or returns the next question as `{ State, Option, Error }`. Orbit
 //! answers by calling `config/create` again with the same name, type and parameters plus
-//! `opt: { continue: true, state, result }`. Checked against rclone 1.75.1.
+//! `opt: { continue: true, state, result }`. Checked against rclone 1.75.1 and 1.76.1.
 //!
 //! The browser step is one of those questions: answering `config_is_local = true` makes rclone
 //! start its callback server on 127.0.0.1:53682, and that call does not return until the browser
@@ -446,7 +446,7 @@ async fn steps<E: SignInEngine, U: SignInUi>(
     let mut browser_done = false;
     // Orbit opens the sign-in page itself (and shows the link). Without this rclone opens it too,
     // which gives two browser tabs on Windows (issue #7). rclone reads it during setup only and
-    // does not save it in the config file (checked on 1.75.1).
+    // does not save it in the config file (checked on 1.75.1 and 1.76.1).
     let mut parameters = request.params.clone();
     parameters.insert(NO_BROWSER_KEY.to_owned(), "true".to_owned());
 

@@ -18,6 +18,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
   "Access blocked … rate_limit_exceeded" for the shared sign-in. Guide: docs/google-client-id.md.
 - A plain message when a service turns a sign-in away for being rate limited.
 
+### Changed
+- Bundled rclone updated from 1.75.1 to 1.76.1.
+
 ## [1.0.2] - 2026-12-17
 
 ### Fixed
